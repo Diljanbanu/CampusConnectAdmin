@@ -7,19 +7,20 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.campusconnectadmin.model.FirebaseRepository
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class SkillsFragment : Fragment() {
 
     private val list = mutableListOf<Skill>()
     private lateinit var adapter: SkillAdapter
-    private val DATABASE_URL = "https://campusconnectdb-default-rtdb.firebaseio.com/"
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -35,37 +36,40 @@ class SkillsFragment : Fragment() {
         }
 
         recycler.layoutManager = LinearLayoutManager(requireContext())
-        
         adapter = SkillAdapter(list)
         recycler.adapter = adapter
 
-        val db = FirebaseDatabase.getInstance(DATABASE_URL).getReference("Skills")
+        val db = FirebaseRepository.getReference("Skills")
+        val dateFormat = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
 
         db.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 if (!isAdded) return
-                
+
                 try {
                     list.clear()
                     for (data in snapshot.children) {
-                        // Manually mapping with more fallback options to find the actual skill name
+                        val rawTimestamp = data.child("timestamp").value
+                        val formattedTime = when (rawTimestamp) {
+                            is Long -> dateFormat.format(Date(rawTimestamp))
+                            is Number -> dateFormat.format(Date(rawTimestamp.toLong()))
+                            is String -> rawTimestamp.ifEmpty { "Recently" }
+                            else -> "Recently"
+                        }
+
                         val skill = Skill(
                             skillId = data.key,
-                            // Expanded check: looks for 'skill', 'skillName', 'name', or 'title'
-                            name = data.child("skill").value?.toString() 
-                                ?: data.child("skillName").value?.toString()
-                                ?: data.child("name").value?.toString() 
-                                ?: data.child("title").value?.toString() 
+                            name = data.child("skillName").value?.toString()
+                                ?: data.child("skill").value?.toString()
+                                ?: data.child("name").value?.toString()
+                                ?: data.child("title").value?.toString()
                                 ?: "No Name",
-                            
                             category = data.child("category").value?.toString() ?: "Offering",
-                            
-                            studentName = data.child("studentName").value?.toString() 
-                                ?: data.child("userName").value?.toString() 
-                                ?: data.child("name").value?.toString() // Fallback to name if it's user name
+                            studentName = data.child("studentName").value?.toString()
+                                ?: data.child("userName").value?.toString()
                                 ?: "Anonymous",
-                            
-                            timestamp = data.child("timestamp").value?.toString() ?: "Recently",
+                            timestamp = formattedTime,
+                            studentId = data.child("studentId").value?.toString() ?: "",
                             status = data.child("status").value?.toString() ?: "pending"
                         )
                         list.add(skill)

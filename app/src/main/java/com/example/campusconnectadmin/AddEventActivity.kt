@@ -6,20 +6,21 @@ import android.app.ProgressDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.Base64
 import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
-import com.cloudinary.android.MediaManager
-import com.cloudinary.android.callback.ErrorInfo
-import com.cloudinary.android.callback.UploadCallback
-import com.google.firebase.database.FirebaseDatabase
+import com.example.campusconnectadmin.model.FirebaseRepository
+import java.io.ByteArrayOutputStream
 import java.util.*
 
 class AddEventActivity : AppCompatActivity() {
@@ -34,12 +35,10 @@ class AddEventActivity : AppCompatActivity() {
     private lateinit var uploadPlaceholder: View
     private lateinit var progressDialog: ProgressDialog
     private var imageUri: Uri? = null
-    
+
     private var existingEventId: String? = null
     private var existingImageUrl: String? = null
-
-    private val UPLOAD_PRESET = "hzf4cguh" 
-    private val DATABASE_URL = "https://campusconnectdb-default-rtdb.firebaseio.com/"
+    private val categories = arrayOf("Tech", "Culture", "Coding", "Festivals")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,31 +59,53 @@ class AddEventActivity : AppCompatActivity() {
         spinnerCategory = findViewById(R.id.spinnerCategory)
         imgBanner = findViewById(R.id.imgBanner)
         uploadPlaceholder = findViewById(R.id.uploadPlaceholder)
-        
+
         progressDialog = ProgressDialog(this).apply {
             setMessage("Publishing Event...")
             setCancelable(false)
         }
 
         findViewById<ImageView>(R.id.btnBack).setOnClickListener { finish() }
-        findViewById<Button>(R.id.btnCreateEvent).setOnClickListener { validateAndUpload() }
+        findViewById<Button>(R.id.btnCreateEvent).setOnClickListener { processAndSave() }
         findViewById<View>(R.id.cardUpload).setOnClickListener { checkPermissionAndPickImage() }
     }
 
     private fun checkEditMode() {
         existingEventId = intent.getStringExtra("EVENT_ID")
-        if (existingEventId != null) {
+        if (!existingEventId.isNullOrEmpty()) {
             etTitle.setText(intent.getStringExtra("TITLE"))
             etDate.setText(intent.getStringExtra("DATE"))
             etTime.setText(intent.getStringExtra("TIME"))
             etLocation.setText(intent.getStringExtra("LOCATION"))
             etDescription.setText(intent.getStringExtra("DESC"))
             existingImageUrl = intent.getStringExtra("IMAGE")
-            
+
+            val cat = intent.getStringExtra("CATEGORY")
+            val catIndex = categories.indexOfFirst { it.equals(cat, ignoreCase = true) }
+            if (catIndex >= 0) spinnerCategory.setSelection(catIndex)
+
             if (!existingImageUrl.isNullOrEmpty()) {
-                Glide.with(this).load(existingImageUrl).into(imgBanner)
-                imgBanner.visibility = View.VISIBLE
-                uploadPlaceholder.visibility = View.GONE
+                val img = existingImageUrl!!
+                if (img.startsWith("http://") || img.startsWith("https://")) {
+                    Glide.with(this)
+                        .load(img)
+                        .placeholder(android.R.drawable.ic_menu_gallery)
+                        .into(imgBanner)
+                    imgBanner.visibility = View.VISIBLE
+                    uploadPlaceholder.visibility = View.GONE
+                } else {
+                    try {
+                        val imageBytes = Base64.decode(img, Base64.DEFAULT)
+                        val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                        if (bitmap != null) {
+                            imgBanner.setImageBitmap(bitmap)
+                            imgBanner.visibility = View.VISIBLE
+                            uploadPlaceholder.visibility = View.GONE
+                        }
+                    } catch (_: Exception) {
+                        // Ignore malformed image data
+                    }
+                }
             }
         }
     }
@@ -108,14 +129,14 @@ class AddEventActivity : AppCompatActivity() {
     }
 
     private fun setupSpinner() {
-        val categories = arrayOf("Tech", "Culture", "Coding", "Festivals")
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, categories)
         spinnerCategory.adapter = adapter
     }
 
-    private val requestPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-        if (isGranted) pickImage() else Toast.makeText(this, "Permission Denied", Toast.LENGTH_SHORT).show()
-    }
+    private val requestPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+            if (isGranted) pickImage() else Toast.makeText(this, "Permission Denied", Toast.LENGTH_SHORT).show()
+        }
 
     private fun checkPermissionAndPickImage() {
         val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -131,88 +152,92 @@ class AddEventActivity : AppCompatActivity() {
         }
     }
 
-    private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) {
-            imageUri = result.data?.data
-            if (imageUri != null) {
-                imgBanner.setImageURI(imageUri)
-                imgBanner.visibility = View.VISIBLE
-                uploadPlaceholder.visibility = View.GONE
+    private val pickImageLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                imageUri = result.data?.data
+                if (imageUri != null) {
+                    imgBanner.setImageURI(imageUri)
+                    imgBanner.visibility = View.VISIBLE
+                    uploadPlaceholder.visibility = View.GONE
+                }
             }
         }
-    }
 
     private fun pickImage() {
         val intent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
         pickImageLauncher.launch(intent)
     }
 
-    private fun validateAndUpload() {
+    private fun processAndSave() {
         val title = etTitle.text.toString().trim()
         val location = etLocation.text.toString().trim()
         val date = etDate.text.toString().trim()
         val time = etTime.text.toString().trim()
         val desc = etDescription.text.toString().trim()
 
-        // Requirement: Proper Data Validation
         if (title.isEmpty() || location.isEmpty() || date.isEmpty() || time.isEmpty() || desc.isEmpty()) {
             Toast.makeText(this, "All fields are required!", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        if (imageUri == null && existingImageUrl == null) {
-            Toast.makeText(this, "Please select an event banner", Toast.LENGTH_SHORT).show()
             return
         }
 
         progressDialog.show()
 
         if (imageUri != null) {
-            MediaManager.get().upload(imageUri)
-                .option("upload_preset", UPLOAD_PRESET)
-                .callback(object : UploadCallback {
-                    override fun onStart(requestId: String?) {}
-                    override fun onProgress(requestId: String?, bytes: Long, totalBytes: Long) {}
-                    override fun onSuccess(requestId: String?, resultData: Map<*, *>) {
-                        val url = resultData["secure_url"].toString()
-                        saveToFirebase(url)
-                    }
-                    override fun onError(requestId: String?, error: ErrorInfo?) {
-                        progressDialog.dismiss()
-                        Toast.makeText(this@AddEventActivity, "Upload failed: ${error?.description}", Toast.LENGTH_SHORT).show()
-                    }
-                    override fun onReschedule(requestId: String?, error: ErrorInfo?) {}
-                }).dispatch()
+            val bitmap = MediaStore.Images.Media.getBitmap(contentResolver, imageUri)
+            val encodedImage = encodeImage(bitmap)
+            saveToRealtimeDatabase(encodedImage)
         } else {
-            saveToFirebase(existingImageUrl ?: "")
+            saveToRealtimeDatabase(existingImageUrl ?: "")
         }
     }
 
-    private fun saveToFirebase(imageUrl: String) {
-        val database = FirebaseDatabase.getInstance(DATABASE_URL)
-        val ref = database.getReference("Events")
-        
-        // Requirement: Unique Event ID using push().key
+    private fun encodeImage(bitmap: Bitmap): String {
+        val outputStream = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 50, outputStream)
+        val bytes = outputStream.toByteArray()
+        return Base64.encodeToString(bytes, Base64.DEFAULT)
+    }
+
+    private fun saveToRealtimeDatabase(imageData: String) {
+        val ref = FirebaseRepository.getReference("Events")
         val eventId = existingEventId ?: ref.push().key ?: System.currentTimeMillis().toString()
-        
-        val event = Event(
-            eventId = eventId,
-            title = etTitle.text.toString().trim(),
-            date = etDate.text.toString().trim(),
-            time = etTime.text.toString().trim(),
-            venue = etLocation.text.toString().trim(),
-            category = spinnerCategory.selectedItem.toString(),
-            description = etDescription.text.toString().trim(),
-            imageUrl = imageUrl
+        val location = etLocation.text.toString().trim()
+        val category = spinnerCategory.selectedItem.toString()
+
+        val updates = mutableMapOf<String, Any>(
+            "id" to eventId,
+            "eventId" to eventId,
+            "title" to etTitle.text.toString().trim(),
+            "date" to etDate.text.toString().trim(),
+            "time" to etTime.text.toString().trim(),
+            "location" to location,
+            "venue" to location,
+            "category" to category,
+            "type" to category,
+            "description" to etDescription.text.toString().trim(),
+            "imageUrl" to imageData,
+            "status" to "approved"
         )
 
-        ref.child(eventId).setValue(event).addOnSuccessListener {
-            progressDialog.dismiss()
-            Toast.makeText(this, "Event Published Successfully!", Toast.LENGTH_SHORT).show()
-            finish()
-        }.addOnFailureListener {
-            progressDialog.dismiss()
-            Toast.makeText(this, "Firebase error: ${it.message}", Toast.LENGTH_SHORT).show()
+        if (existingEventId == null) {
+            updates["eventStatus"] = "UPCOMING"
+            updates["capacity"] = 100
+            updates["registeredCount"] = 0
+            updates["isFeatured"] = false
+            updates["organizerName"] = "RKU ACM Student Chapter"
+            updates["organizerEmail"] = "contact@rku.ac.in"
         }
+
+        ref.child(eventId).updateChildren(updates)
+            .addOnSuccessListener {
+                progressDialog.dismiss()
+                Toast.makeText(this, "Event Published!", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+            .addOnFailureListener {
+                progressDialog.dismiss()
+                Toast.makeText(this, "Error: ${it.message}", Toast.LENGTH_SHORT).show()
+            }
     }
 }

@@ -8,7 +8,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.google.firebase.database.FirebaseDatabase
+import com.example.campusconnectadmin.model.FirebaseRepository
 
 class AddStartupActivity : AppCompatActivity() {
 
@@ -17,9 +17,8 @@ class AddStartupActivity : AppCompatActivity() {
     private lateinit var etStudent: EditText
     private lateinit var etDescription: EditText
     private lateinit var btnSubmit: Button
-    
+
     private var existingIdeaId: String? = null
-    private val DATABASE_URL = "https://campusconnectdb-default-rtdb.firebaseio.com/"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +32,6 @@ class AddStartupActivity : AppCompatActivity() {
 
         findViewById<ImageView>(R.id.btnBack).setOnClickListener { finish() }
 
-        // CHECK FOR EDIT MODE
         existingIdeaId = intent.getStringExtra("IDEA_ID")
         if (existingIdeaId != null) {
             etTitle.setText(intent.getStringExtra("TITLE"))
@@ -52,7 +50,7 @@ class AddStartupActivity : AppCompatActivity() {
     private fun hideKeyboard() {
         val view = this.currentFocus
         if (view != null) {
-            val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
             imm.hideSoftInputFromWindow(view.windowToken, 0)
         }
     }
@@ -69,27 +67,29 @@ class AddStartupActivity : AppCompatActivity() {
         }
 
         val progressDialog = ProgressDialog(this).apply {
-            setMessage("Saving Startup...")
+            setMessage("Saving Startup Idea...")
             show()
         }
 
-        val ref = FirebaseDatabase.getInstance(DATABASE_URL).getReference("Startups")
+        val ref = FirebaseRepository.getReference("Ideas")
         val ideaId = existingIdeaId ?: ref.push().key ?: System.currentTimeMillis().toString()
 
         val idea = mapOf(
+            "id" to ideaId,
             "ideaId" to ideaId,
             "title" to title,
             "category" to category,
             "studentName" to student,
             "description" to description,
             "status" to "approved",
+            "projectStatus" to "APPROVED",
             "timestamp" to System.currentTimeMillis()
         )
 
-        ref.child(ideaId).setValue(idea).addOnCompleteListener { task ->
+        ref.child(ideaId).updateChildren(idea).addOnCompleteListener { task ->
             progressDialog.dismiss()
             if (task.isSuccessful) {
-                Toast.makeText(this, "Startup Saved!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Startup Idea Saved!", Toast.LENGTH_SHORT).show()
                 finish()
             } else {
                 Toast.makeText(this, "Error: ${task.exception?.message}", Toast.LENGTH_LONG).show()

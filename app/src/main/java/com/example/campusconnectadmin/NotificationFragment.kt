@@ -7,58 +7,79 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import com.google.firebase.database.FirebaseDatabase
-
-private const val ARG_PARAM1 = "param1"
-private const val ARG_PARAM2 = "param2"
+import android.widget.Toast
+import com.example.campusconnectadmin.model.FirebaseRepository
 
 class NotificationFragment : Fragment() {
 
-    private var param1: String? = null
-    private var param2: String? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        arguments?.let {
-            param1 = it.getString(ARG_PARAM1)
-            param2 = it.getString(ARG_PARAM2)
-        }
-    }
-
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-
         val view = inflater.inflate(R.layout.fragment_notification, container, false)
 
-        val title = view.findViewById<EditText>(R.id.etTitle)
-        val msg = view.findViewById<EditText>(R.id.etMessage)
-        val btn = view.findViewById<Button>(R.id.btnSend)
+        val etTitle = view.findViewById<EditText>(R.id.etTitle)
+        val etMsg = view.findViewById<EditText>(R.id.etMessage)
+        val btnSend = view.findViewById<Button>(R.id.btnSend)
 
-        btn.setOnClickListener {
+        btnSend.setOnClickListener {
+            val title = etTitle.text.toString().trim()
+            val body = etMsg.text.toString().trim()
 
-            val id = FirebaseDatabase.getInstance().reference.push().key!!
+            if (title.isEmpty() || body.isEmpty()) {
+                Toast.makeText(context, "Please enter title and message", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
 
-            val data = mapOf(
-                "title" to title.text.toString(),
-                "message" to msg.text.toString()
-            )
+            btnSend.isEnabled = false
+            val db = FirebaseRepository.getDatabase()
+            val usersRef = db.getReference("Users")
+            val notificationsRef = db.getReference("Notifications")
+            val timestamp = System.currentTimeMillis()
 
-            FirebaseDatabase.getInstance()
-                .getReference("Notifications")
-                .child(id)
-                .setValue(data)
+            usersRef.get().addOnSuccessListener { snapshot ->
+                val updates = HashMap<String, Any>()
+                var count = 0
+
+                for (userSnap in snapshot.children) {
+                    val uid = userSnap.key ?: continue
+                    val notifId = notificationsRef.child(uid).push().key ?: continue
+                    val notifData = mapOf(
+                        "id" to notifId,
+                        "userId" to uid,
+                        "title" to title,
+                        "body" to body,
+                        "type" to "admin",
+                        "timestamp" to timestamp,
+                        "isRead" to false
+                    )
+                    updates["$uid/$notifId"] = notifData
+                    count++
+                }
+
+                if (updates.isEmpty()) {
+                    btnSend.isEnabled = true
+                    Toast.makeText(context, "No users found to notify", Toast.LENGTH_SHORT).show()
+                    return@addOnSuccessListener
+                }
+
+                notificationsRef.updateChildren(updates)
+                    .addOnSuccessListener {
+                        if (!isAdded) return@addOnSuccessListener
+                        btnSend.isEnabled = true
+                        etTitle.text.clear()
+                        etMsg.text.clear()
+                        Toast.makeText(context, "Notification sent to $count students!", Toast.LENGTH_SHORT).show()
+                    }
+                    .addOnFailureListener { e ->
+                        if (!isAdded) return@addOnFailureListener
+                        btnSend.isEnabled = true
+                        Toast.makeText(context, "Failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+            }.addOnFailureListener { e ->
+                if (!isAdded) return@addOnFailureListener
+                btnSend.isEnabled = true
+                Toast.makeText(context, "Error loading users: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
         }
 
         return view
-    }
-
-    companion object {
-        @JvmStatic
-        fun newInstance(param1: String, param2: String) =
-            NotificationFragment().apply {
-                arguments = Bundle().apply {
-                    putString(ARG_PARAM1, param1)
-                    putString(ARG_PARAM2, param2)
-                }
-            }
     }
 }
